@@ -15,7 +15,7 @@ authors:
   - family-names: "Khatua"
     given-names: "Asish"
     affiliation: "Genomics and Molecular Biology Laboratory (GMBL), PBGSBS, Kalyani, West Bengal, India"
-repository-code: "https://github.com/YOUR_GITHUB_USERNAME/sanger2genbank"
+repository-code: "https://github.com/replace_with_your_username/sanger2genbank"
 license: MIT
 keywords:
   - Sanger sequencing

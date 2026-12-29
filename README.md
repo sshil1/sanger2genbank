@@ -21,7 +21,7 @@ A reproducible **Snakemake** workflow for converting raw Sanger `.ab1` chromatog
 ### 1. Clone and create the Conda/Mamba environment
 
 ```bash
-git clone [https://github.com/YOUR_GITHUB_USERNAME/sanger2genbank.git](https://github.com/YOUR_GITHUB_USERNAME/sanger2genbank.git)
+git clone [https://github.com/replace_with_your_username/sanger2genbank.git](https://github.com/replace_with_your_username/sanger2genbank.git)
 cd sanger2genbank
 mamba env create -f workflow/envs/sanger2genbank.yaml
 conda activate sanger2genbank
