@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this Snakemake workflow, please cite it as below."
+title: "sanger2genbank: Reproducible Snakemake Pipeline from Sanger .ab1 Chromatograms to Validated NCBI GenBank Submissions"
+type: software
+authors:
+  - family-names: "Shil"
+    given-names: "Sharadindu"
+    affiliation: "Genomics and Molecular Biology Laboratory (GMBL), Paschim Banga Go-Sampad Bikash Sanstha (PBGSBS), Kalyani, West Bengal, India"
+  - family-names: "Datta"
+    given-names: "Shankari Prasad"
+    affiliation: "Genomics and Molecular Biology Laboratory (GMBL), PBGSBS, Kalyani, West Bengal, India"
+  - family-names: "Chowdhury"
+    given-names: "Jayanta"
+    affiliation: "Genomics and Molecular Biology Laboratory (GMBL), PBGSBS, Kalyani, West Bengal, India"
+  - family-names: "Khatua"
+    given-names: "Asish"
+    affiliation: "Genomics and Molecular Biology Laboratory (GMBL), PBGSBS, Kalyani, West Bengal, India"
+repository-code: "https://github.com/YOUR_GITHUB_USERNAME/sanger2genbank"
+license: MIT
+keywords:
+  - Sanger sequencing
+  - AB1 chromatogram
+  - NCBI GenBank
+  - table2asn
+  - Snakemake
+  - bioinformatics pipeline

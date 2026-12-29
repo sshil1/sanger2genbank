@@ -1,0 +1,24 @@
+Submit-block ::= {
+  contact {
+    contact {
+      name name { last "LastName", first "FirstName", initials "F." },
+      affil std {
+        affil "Your Institution",
+        div "Your Laboratory",
+        city "City",
+        sub "State",
+        country "Country",
+        street "Campus Street Address",
+        email "your.email@example.org",
+        postal-code "000000"
+      }
+    }
+  },
+  cit {
+    authors {
+      names std {
+        { name name { last "LastName", first "FirstName", initials "F." } }
+      }
+    }
+  }
+}

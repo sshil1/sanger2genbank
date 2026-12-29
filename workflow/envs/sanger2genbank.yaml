@@ -1,0 +1,15 @@
+name: sanger2genbank
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python>=3.10,<3.13
+  - biopython>=1.83
+  - pandas>=2.1
+  - openpyxl>=3.1
+  - pyyaml>=6.0
+  - blast>=2.15
+  - snakemake>=7.32
+# Note: Install NCBI table2asn separately into $PATH from:
+# https://ftp.ncbi.nlm.nih.gov/asn1-converters/by_program/table2asn/

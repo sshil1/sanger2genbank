@@ -1,0 +1,33 @@
+run_name: "run_2026_12"
+input_ab1_dir: "example_data/ab1"
+sample_metadata_tsv: "example_data/sample_metadata.tsv"   # isolate, host, collection_date, geo_loc_name
+output_dir: "results/run_2026_12"
+
+# NCBI & template settings (copy template.sbt.example -> config/template.sbt locally; gitignored)
+template_sbt: "config/template.sbt"
+entrez_email: "your.email@example.org"
+ncbi_submission_email: "gb-sub@ncbi.nlm.nih.gov"
+
+# QC & trimming parameters
+qc:
+  min_phred_q: 20
+  min_clean_length_bp: 200
+  max_ambiguous_pct: 2.0
+  merge_mate_pairs: true
+
+# BLAST verification settings ("remote" uses NCBI nt; "local" uses local blast_db path)
+blast:
+  mode: "remote"
+  db: "nt"
+  evalue: 1e-20
+  min_pident: 85.0
+  threads: 4
+
+# Optional hygiene & annotation controls (leave paths empty "" if unused)
+optional_rename_tsv: ""        # columns: old_id, new_id
+optional_exclude_tsv: ""       # columns: seq_id, reason
+cds_max_terminal_trim_bp: 45
+fail_on_val_warnings: false    # true = stop pipeline if table2asn reports warnings
+
+# Optional Windows mirror path for WSL2 users (leave "" on native Linux/macOS)
+windows_mirror_dir: ""

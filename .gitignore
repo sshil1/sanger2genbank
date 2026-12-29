@@ -1,0 +1,20 @@
+results/
+data/
+*.ab1
+*.sqn
+*.fsa
+*.fasta
+*.tbl
+*.gbf
+*.val
+*.stats
+*.xlsx
+EMAIL_SUBMISSION_LOG.tsv
+config/template.sbt
+.snakemake/
+__pycache__/
+*.pyc
+.DS_Store
+
+# Allow optional public smoke-test chromatograms
+!example_data/ab1/*.ab1

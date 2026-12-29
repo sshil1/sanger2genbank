@@ -1,0 +1,293 @@
+import glob
+import os
+from pathlib import Path
+
+configfile: "config/config.yaml"
+
+OUT = config["output_dir"].rstrip("/")
+SCRIPTS = "workflow/scripts"
+AB1_FILES = sorted(glob.glob(os.path.join(config["input_ab1_dir"], "**", "*.ab1"), recursive=True))
+
+if not AB1_FILES:
+    raise ValueError(f"No .ab1 files found under input_ab1_dir: {config['input_ab1_dir']}")
+
+
+def get_trackb_batches(wildcards):
+    """Dynamically discover all Track B batch folders produced by checkpoint route_batches."""
+    ckpt_out = checkpoints.route_batches.get(**wildcards).output.track_b_dir
+    batches = glob_wildcards(os.path.join(ckpt_out, "{batch}", "{batch}.fsa")).batch
+    return sorted(b for b in batches if not b.startswith("99_"))
+
+
+def get_all_sqn_summaries(wildcards):
+    return expand(f"{OUT}/05_sqn/{{batch}}/{{batch}}_val_summary.tsv", batch=get_trackb_batches(wildcards))
+
+
+def get_all_sqn_files(wildcards):
+    return expand(f"{OUT}/05_sqn/{{batch}}/{{batch}}.sqn", batch=get_trackb_batches(wildcards))
+
+
+# ------------------------------------------------------------------------------
+# Default target: builds Track A (.fsa), Track B (.sqn), and final manifest.
+# Email dispatch is intentionally EXCLUDED from rule all for safety.
+# ------------------------------------------------------------------------------
+rule all:
+    input:
+        f"{OUT}/01_qc/qc_summary.tsv",
+        f"{OUT}/02_blast/taxonomy_verified.tsv",
+        f"{OUT}/06_final/FINAL_SUBMISSION_MANIFEST.tsv"
+
+
+# Stage 1: .ab1 Phred trimming, mate-pair consensus merging, and QC filtering
+rule ab1_qc_and_merge:
+    input:
+        ab1_files=AB1_FILES
+    output:
+        fasta=f"{OUT}/01_qc/clean_sequences.fasta",
+        summary=f"{OUT}/01_qc/qc_summary.tsv"
+    params:
+        ab1_dir=config["input_ab1_dir"],
+        min_q=config["qc"]["min_phred_q"],
+        min_len=config["qc"]["min_clean_length_bp"],
+        max_n=config["qc"]["max_ambiguous_pct"],
+        merge_flag="--merge-mates" if config["qc"]["merge_mate_pairs"] else ""
+    log:
+        f"{OUT}/logs/01_ab1_qc_and_merge.log"
+    conda:
+        "envs/sanger2genbank.yaml"
+    shell:
+        """
+        python3 {SCRIPTS}/01_ab1_qc_merge.py \
+            --input-dir "{params.ab1_dir}" \
+            --out-fasta "{output.fasta}" \
+            --out-summary "{output.summary}" \
+            --min-q {params.min_q} \
+            --min-len {params.min_len} \
+            --max-ambig-pct {params.max_n} \
+            {params.merge_flag} > "{log}" 2>&1
+        """
+
+
+# Stage 2: BLASTn taxonomy verification and closest-reference identification
+rule blast_verify:
+    input:
+        fasta=f"{OUT}/01_qc/clean_sequences.fasta"
+    output:
+        tsv=f"{OUT}/02_blast/taxonomy_verified.tsv"
+    params:
+        mode=config["blast"]["mode"],
+        db=config["blast"]["db"],
+        evalue=config["blast"]["evalue"],
+        min_pid=config["blast"]["min_pident"],
+        email=config["entrez_email"]
+    threads:
+        config["blast"]["threads"]
+    log:
+        f"{OUT}/logs/02_blast_verify.log"
+    conda:
+        "envs/sanger2genbank.yaml"
+    shell:
+        """
+        python3 {SCRIPTS}/02_blast_verify.py \
+            --fasta "{input.fasta}" \
+            --out-tsv "{output.tsv}" \
+            --mode "{params.mode}" \
+            --db "{params.db}" \
+            --evalue {params.evalue} \
+            --min-pident {params.min_pid} \
+            --email "{params.email}" \
+            --threads {threads} > "{log}" 2>&1
+        """
+
+
+# Stage 3 (Checkpoint): Route sequences into Track A (16S/Influenza .fsa) vs Track B (.sqn)
+checkpoint route_batches:
+    input:
+        fasta=f"{OUT}/01_qc/clean_sequences.fasta",
+        tax_tsv=f"{OUT}/02_blast/taxonomy_verified.tsv",
+        meta_tsv=config["sample_metadata_tsv"]
+    output:
+        track_a_dir=directory(f"{OUT}/03_routed/TrackA_Portal_Wizard"),
+        track_b_dir=directory(f"{OUT}/03_routed/TrackB_table2asn_SQN"),
+        manifest=f"{OUT}/03_routed/routing_manifest.tsv"
+    params:
+        rename_arg=f'--rename-tsv "{config["optional_rename_tsv"]}"' if config["optional_rename_tsv"] else "",
+        exclude_arg=f'--exclude-tsv "{config["optional_exclude_tsv"]}"' if config["optional_exclude_tsv"] else ""
+    log:
+        f"{OUT}/logs/03_route_batches.log"
+    conda:
+        "envs/sanger2genbank.yaml"
+    shell:
+        """
+        python3 {SCRIPTS}/03_route_batches.py \
+            --fasta "{input.fasta}" \
+            --tax-tsv "{input.tax_tsv}" \
+            --meta-tsv "{input.meta_tsv}" \
+            --track-a-dir "{output.track_a_dir}" \
+            --track-b-dir "{output.track_b_dir}" \
+            --out-manifest "{output.manifest}" \
+            {params.rename_arg} {params.exclude_arg} > "{log}" 2>&1
+        """
+
+
+# Stage 4: 6-frame protein-guided CDS / rRNA / D-loop .tbl annotation & strand orientation
+rule annotate_trackb_batch:
+    input:
+        fsa=f"{OUT}/03_routed/TrackB_table2asn_SQN/{{batch}}/{{batch}}.fsa",
+        tsv=f"{OUT}/03_routed/TrackB_table2asn_SQN/{{batch}}/{{batch}}_source_modifiers.tsv",
+        tax_tsv=f"{OUT}/02_blast/taxonomy_verified.tsv"
+    output:
+        fsa=f"{OUT}/04_annotated/{{batch}}/{{batch}}.fsa",
+        tbl=f"{OUT}/04_annotated/{{batch}}/{{batch}}.tbl",
+        tsv=f"{OUT}/04_annotated/{{batch}}/{{batch}}_source_modifiers.tsv",
+        annot_log=f"{OUT}/04_annotated/{{batch}}/{{batch}}_annot_log.tsv"
+    params:
+        email=config["entrez_email"],
+        max_trim=config["cds_max_terminal_trim_bp"]
+    log:
+        f"{OUT}/logs/04_annotate_{{batch}}.log"
+    conda:
+        "envs/sanger2genbank.yaml"
+    shell:
+        """
+        python3 {SCRIPTS}/04_annotate_tbl.py \
+            --batch-name "{wildcards.batch}" \
+            --in-fsa "{input.fsa}" \
+            --in-tsv "{input.tsv}" \
+            --tax-tsv "{input.tax_tsv}" \
+            --out-fsa "{output.fsa}" \
+            --out-tbl "{output.tbl}" \
+            --out-tsv "{output.tsv}" \
+            --out-log "{output.annot_log}" \
+            --email "{params.email}" \
+            --max-trim-bp {params.max_trim} > "{log}" 2>&1
+        """
+
+
+# Stage 5: Compile .sqn + .gbf with table2asn and parse .val cleanly (handles absent .val on CLEAN runs)
+rule compile_and_validate_sqn:
+    input:
+        fsa=f"{OUT}/04_annotated/{{batch}}/{{batch}}.fsa",
+        tbl=f"{OUT}/04_annotated/{{batch}}/{{batch}}.tbl",
+        tsv=f"{OUT}/04_annotated/{{batch}}/{{batch}}_source_modifiers.tsv",
+        sbt=config["template_sbt"]
+    output:
+        sqn=f"{OUT}/05_sqn/{{batch}}/{{batch}}.sqn",
+        gbf=f"{OUT}/05_sqn/{{batch}}/{{batch}}.gbf",
+        val_summary=f"{OUT}/05_sqn/{{batch}}/{{batch}}_val_summary.tsv"
+    params:
+        fail_warn=str(config["fail_on_val_warnings"]).lower()
+    log:
+        f"{OUT}/logs/05_table2asn_{{batch}}.log"
+    conda:
+        "envs/sanger2genbank.yaml"
+    shell:
+        """
+        set -euo pipefail
+        OUTDIR=$(dirname "{output.sqn}")
+        VALFILE="$OUTDIR/{wildcards.batch}.val"
+        rm -f "{output.sqn}" "{output.gbf}" "$VALFILE" "$OUTDIR/{wildcards.batch}.stats"
+
+        table2asn \
+            -t "{input.sbt}" \
+            -i "{input.fsa}" \
+            -f "{input.tbl}" \
+            -o "{output.sqn}" \
+            -V vb > "{log}" 2>&1
+
+        python3 - "{wildcards.batch}" "{input.tsv}" "{input.tbl}" "$VALFILE" "{output.val_summary}" "{params.fail_warn}" << 'PYEOF'
+import re, sys
+from pathlib import Path
+import pandas as pd
+
+batch, tsv_p, tbl_p, val_p, out_p, fail_warn = sys.argv[1:]
+n_seqs = len(pd.read_csv(tsv_p, sep="\t"))
+n_cds = len(re.findall(r"\tCDS$", Path(tbl_p).read_text(), flags=re.M))
+vp = Path(val_p)
+errs, warns = 0, 0
+sample = ""
+if vp.exists():
+    txt = vp.read_text(errors="ignore")
+    elist = re.findall(r"^(?:Error|Reject|Fatal):.*$", txt, flags=re.I | re.M)
+    wlist = re.findall(r"^Warning:.*$", txt, flags=re.I | re.M)
+    errs, warns = len(elist), len(wlist)
+    sample = " | ".join(re.sub(r"\s+", " ", m)[:110] for m in (elist[:2] + wlist[:2]))
+status = "CLEAN" if (errs == 0 and warns == 0) else (f"WARN({warns})" if errs == 0 else f"ERR({errs})/WARN({warns})")
+pd.DataFrame([{
+    "batch_name": batch, "n_seqs": n_seqs, "cds_features": n_cds,
+    "other_features": n_seqs - n_cds, "sqn_status": status,
+    "errors": errs, "warnings": warns, "sample_msg": sample
+}]).to_csv(out_p, sep="\t", index=False)
+if errs > 0 or (fail_warn == "true" and warns > 0):
+    raise SystemExit(f"Validation failed for {batch}: {status} ({sample})")
+PYEOF
+        """
+
+
+# Stage 6: Aggregate final Track A + Track B manifest and optionally mirror to Windows (WSL2)
+rule aggregate_manifest:
+    input:
+        routing=f"{OUT}/03_routed/routing_manifest.tsv",
+        val_summaries=get_all_sqn_summaries,
+        sqn_files=get_all_sqn_files
+    output:
+        manifest=f"{OUT}/06_final/FINAL_SUBMISSION_MANIFEST.tsv"
+    params:
+        track_a_dir=f"{OUT}/03_routed/TrackA_Portal_Wizard",
+        sqn_root=f"{OUT}/05_sqn",
+        mirror_dir=config["windows_mirror_dir"]
+    conda:
+        "envs/sanger2genbank.yaml"
+    run:
+        import shutil
+        import pandas as pd
+
+        frames = [pd.read_csv(f, sep="\t") for f in input.val_summaries]
+        tb_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if not tb_df.empty:
+            tb_df.insert(0, "track", "TrackB_table2asn_SQN")
+
+        ta_rows = []
+        ta_root = Path(params.track_a_dir)
+        if ta_root.exists():
+            for fsa in sorted(ta_root.glob("*/*.fsa")):
+                n_s = sum(1 for ln in fsa.read_text().splitlines() if ln.startswith(">"))
+                ta_rows.append({
+                    "track": "TrackA_Portal_Wizard",
+                    "batch_name": fsa.parent.name,
+                    "n_seqs": n_s,
+                    "cds_features": 0,
+                    "other_features": n_s,
+                    "sqn_status": "PORTAL_DIRECT",
+                    "errors": 0,
+                    "warnings": 0,
+                    "sample_msg": ""
+                })
+        ta_df = pd.DataFrame(ta_rows)
+        final_df = pd.concat([tb_df, ta_df], ignore_index=True)
+        Path(output.manifest).parent.mkdir(parents=True, exist_ok=True)
+        final_df.to_csv(output.manifest, sep="\t", index=False)
+
+        if params.mirror_dir:
+            mdir = Path(params.mirror_dir)
+            mdir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(output.manifest, mdir / "FINAL_SUBMISSION_MANIFEST.tsv")
+            for sub_name, src in [("TrackA_Portal_Wizard", ta_root), ("TrackB_table2asn_SQN", Path(params.sqn_root))]:
+                dst = mdir / sub_name
+                if dst.exists():
+                    shutil.rmtree(dst)
+                if src.exists():
+                    shutil.copytree(src, dst)
+
+
+# Optional manual dry-run check before emailing Track B .sqn files
+rule email_sqn_dryrun:
+    input:
+        manifest=f"{OUT}/06_final/FINAL_SUBMISSION_MANIFEST.tsv"
+    params:
+        sqn_root=f"{OUT}/05_sqn",
+        sender=config["entrez_email"]
+    shell:
+        """
+        python3 {SCRIPTS}/05_email_sqn.py --sqn-dir "{params.sqn_root}" --sender "{params.sender}"
+        """
