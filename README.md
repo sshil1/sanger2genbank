@@ -1,7 +1,7 @@
 # sanger2genbank
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![DOI](https://img.shields.io/badge/DOI-pending_Zenodo_v1.0.0-lightgrey.svg)](https://zenodo.org/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25783561.svg)](https://doi.org/10.5281/zenodo.25783561)
 
 A reproducible **Snakemake** workflow for converting raw Sanger `.ab1` chromatograms into QC-filtered consensus sequences, BLAST-verified taxa, 6-frame protein-guided NCBI 5-column feature tables (`.tbl`), and validated `table2asn` (`.sqn`) submission packages.
 
